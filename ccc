@@ -1,0 +1,195 @@
+-- Roblox Client FPS Boost + Graphics Quality 1 + Lock FPS 15 + FPS Counter UI
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local Terrain = Workspace:FindFirstChildOfClass("Terrain")
+local UserGameSettings = UserSettings():GetService("UserGameSettings")
+
+local TARGET_FPS = 15
+
+-- 1. Lock FPS ở mức 15
+local function lockFPS(fps)
+	local hasNativeCap = false
+	pcall(function()
+		if type(setfpscap) == "function" then
+			setfpscap(fps)
+			hasNativeCap = true
+		elseif type(set_fps_cap) == "function" then
+			set_fps_cap(fps)
+			hasNativeCap = true
+		end
+	end)
+
+	if not hasNativeCap then
+		local frameTime = 1 / fps
+		local lastTick = os.clock()
+		RunService.RenderStepped:Connect(function()
+			while os.clock() - lastTick < frameTime do
+			end
+			lastTick = os.clock()
+		end)
+	end
+end
+
+lockFPS(TARGET_FPS)
+
+-- 2. Ép Graphics Quality về mức 1
+local function setLowestGraphics()
+	pcall(function()
+		UserGameSettings.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+	end)
+	pcall(function()
+		if settings and settings().Rendering then
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		end
+	end)
+end
+
+setLowestGraphics()
+
+task.spawn(function()
+	while task.wait(5) do
+		setLowestGraphics()
+		pcall(function()
+			if type(setfpscap) == "function" then
+				setfpscap(TARGET_FPS)
+			elseif type(set_fps_cap) == "function" then
+				set_fps_cap(TARGET_FPS)
+			end
+		end)
+	end
+end)
+
+-- 3. Giảm tải Lighting
+pcall(function()
+	Lighting.GlobalShadows = false
+	Lighting.FogEnd = 9e9
+	Lighting.Brightness = 1
+	if sethiddenproperty then
+		sethiddenproperty(Lighting, "Technology", Enum.Technology.Compatibility)
+	end
+end)
+
+for _, effect in ipairs(Lighting:GetChildren()) do
+	if effect:IsA("PostEffect") or effect:IsA("Atmosphere") or effect:IsA("Sky") then
+		pcall(function()
+			if effect:IsA("PostEffect") then
+				effect.Enabled = false
+			elseif effect:IsA("Atmosphere") then
+				effect.Density = 0
+				effect.Haze = 0
+			end
+		end)
+	end
+end
+
+-- 4. Tối ưu Terrain
+if Terrain then
+	pcall(function()
+		Terrain.WaterWaveSize = 0
+		Terrain.WaterWaveSpeed = 0
+		Terrain.WaterReflectance = 0
+		Terrain.WaterTransparency = 1
+		if sethiddenproperty then
+			sethiddenproperty(Terrain, "Decoration", false)
+		end
+	end)
+end
+
+-- 5. Tối ưu Part, Particle, Trail, Beam, Decal, Light
+local function optimizeInstance(obj)
+	pcall(function()
+		if obj:IsA("BasePart") then
+			obj.CastShadow = false
+			obj.Material = Enum.Material.SmoothPlastic
+			obj.Reflectance = 0
+		elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+			obj.Enabled = false
+		elseif obj:IsA("Decal") or obj:IsA("Texture") then
+			obj.Transparency = 1
+		elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+			obj.Enabled = false
+		end
+	end)
+end
+
+for _, v in ipairs(Workspace:GetDescendants()) do
+	optimizeInstance(v)
+end
+
+Workspace.DescendantAdded:Connect(function(v)
+	optimizeInstance(v)
+end)
+
+-- 6. Tạo UI hiển thị FPS trên góc màn hình (kéo thả được)
+local function createFPSOverlay()
+	local parentGui = CoreGui
+	pcall(function()
+		if gethui then
+			parentGui = gethui()
+		end
+	end)
+
+	-- Xóa UI cũ nếu chạy lại script
+	local old = parentGui:FindFirstChild("FPSOverlayGui")
+	if old then
+		old:Destroy()
+	end
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "FPSOverlayGui"
+	screenGui.ResetOnSpawn = false
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.Parent = parentGui
+
+	local frame = Instance.new("Frame")
+	frame.Name = "FPSBox"
+	frame.Size = UDim2.new(0, 110, 0, 32)
+	frame.Position = UDim2.new(0, 12, 0, 12)
+	frame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+	frame.BackgroundTransparency = 0.25
+	frame.BorderSizePixel = 0
+	frame.Active = true
+	frame.Draggable = true
+	frame.Parent = screenGui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = frame
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(70, 200, 120)
+	stroke.Thickness = 1
+	stroke.Parent = frame
+
+	local label = Instance.new("TextLabel")
+	label.Name = "FPSText"
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 14
+	label.TextColor3 = Color3.fromRGB(100, 255, 140)
+	label.Text = "FPS: ..."
+	label.Parent = frame
+
+	-- Cập nhật FPS mỗi 0.5 giây để nhẹ máy
+	local frames = 0
+	local lastUpdate = os.clock()
+
+	RunService.RenderStepped:Connect(function()
+		frames += 1
+		local now = os.clock()
+		local elapsed = now - lastUpdate
+		if elapsed >= 0.5 then
+			local fps = math.floor((frames / elapsed) + 0.5)
+			label.Text = string.format("FPS: %d / %d", fps, TARGET_FPS)
+			frames = 0
+			lastUpdate = now
+		end
+	end)
+end
+
+pcall(createFPSOverlay)
+print("[FPS Boost] Đã bật tối ưu, lock 15 FPS và hiển thị bộ đếm FPS!")
